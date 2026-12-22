@@ -1,0 +1,39 @@
+{
+  "name": "vanguard-game-monorepo",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "build": "npm run build --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "lint": "eslint packages apps",
+    "format": "prettier --write \"packages/**/*.{ts,tsx}\" \"apps/**/*.{ts,tsx}\"",
+    "format:check": "prettier --check \"packages/**/*.{ts,tsx}\" \"apps/**/*.{ts,tsx}\"",
+    "check:boundaries": "depcruise --config .dependency-cruiser.cjs packages apps",
+    "check:rules": "tsx --conditions=development packages/testkit/src/cli/check-rules.ts",
+    "fuzz": "tsx --conditions=development packages/testkit/src/cli/run-fuzz.ts",
+    "seed": "tsx --conditions=development apps/server/src/cli/seed.ts",
+    "dev:server": "npm run dev --workspace=@vanguard/server",
+    "dev:client": "npm run dev --workspace=@vanguard/client",
+    "dev:admin": "npm run dev --workspace=@vanguard/admin",
+    "dev": "concurrently -n server,client,admin -c cyan,green,magenta \"npm run dev:server\" \"npm run dev:client\" \"npm run dev:admin\""
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^22.15.0",
+    "concurrently": "^10.1.0",
+    "dependency-cruiser": "^18.9.1",
+    "eslint": "^10.17.0",
+    "knip": "^6.57.0",
+    "prettier": "^3.10.3",
+    "tsx": "^4.23.16",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.76.0",
+    "vitest": "^5.1.2"
+  }
+}

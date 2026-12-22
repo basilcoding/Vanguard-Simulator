@@ -1,0 +1,32 @@
+{
+  "title": "Cardfight!! Vanguard Comprehensive Rules",
+  "version": "4.59",
+  "lastUpdated": "2026-08-28",
+  "totalPages": 67,
+  "primaryFormat": "premium",
+  "supportedFormats": ["premium", "v-premium", "standard"],
+  "sections": [
+    { "id": "1", "title": "Overview of the Game", "page": 1 },
+    { "id": "2", "title": "Card Information", "page": 3 },
+    { "id": "3", "title": "Owner and Master", "page": 5 },
+    { "id": "4", "title": "Zones", "page": 6 },
+    { "id": "5", "title": "Information and Status", "page": 9 },
+    { "id": "6", "title": "Units and Placing", "page": 10 },
+    { "id": "7", "title": "Specific Actions", "page": 14 },
+    { "id": "8", "title": "Setting Up the Game", "page": 22 },
+    { "id": "9", "title": "Progression of the Game", "page": 23 },
+    { "id": "10", "title": "Attack and Battle", "page": 24 },
+    { "id": "11", "title": "Play and Resolve Cards and Abilities", "page": 27 },
+    { "id": "12", "title": "Terms regarding Processing of Effects", "page": 34 },
+    { "id": "13", "title": "Rule Action", "page": 35 },
+    { "id": "14", "title": "Keywords and Keyword Abilities", "page": 37 },
+    { "id": "15", "title": "Markers and Pseudo-cards", "page": 43 },
+    { "id": "16", "title": "Imaginary Gifts and Resolutions", "page": 45 },
+    { "id": "17", "title": "Set-specific Rules", "page": 47 },
+    { "id": "18", "title": "Miscellaneous", "page": 53 },
+    { "id": "A1", "title": "Supplement A1: Information of Pseudo-card Markers", "page": 55 },
+    { "id": "A2", "title": "Supplement A2: Information of Record Markers", "page": 65 },
+    { "id": "B", "title": "Supplement B: Nations and Corresponding Clans", "page": 66 },
+    { "id": "C", "title": "Supplement C: Ride Deck Construction Regulations", "page": 67 }
+  ]
+}

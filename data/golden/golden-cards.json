@@ -1,0 +1,111 @@
+[
+  {
+    "id": "golden-soul-stand",
+    "name": "Inferno Dragon, Ignis Rex",
+    "verbatimText": "[AUTO](VC)[1/Turn]: When a card is put into your soul, if your soul has 3 or more cards, [COST][Counter-Blast 1], and [Stand] this unit.",
+    "expectedAbilities": [
+      {
+        "id": "ignis-soul-stand",
+        "type": "auto",
+        "activeZones": ["VC"],
+        "trigger": { "event": "CARD_MOVED", "toZone": "soul", "controller": "self" },
+        "limit": { "perTurn": 1 },
+        "optional": true,
+        "conditions": [{ "check": "countInZone", "owner": "self", "zone": "soul", "min": 3 }],
+        "costs": [{ "do": "counterBlast", "amount": 1 }],
+        "effects": [{ "do": "stand", "target": { "kind": "ref", "ref": "self" } }]
+      }
+    ]
+  },
+  {
+    "id": "golden-sentinel-pg",
+    "name": "Aegis Halo Sentinel",
+    "verbatimText": "[CONT]: Sentinel. [AUTO](GC): When placed, [COST][discard a card from hand], and one of your units cannot be hit until end of that battle.",
+    "expectedAbilities": [
+      {
+        "id": "sentinel-pg",
+        "type": "auto",
+        "activeZones": ["GC"],
+        "keywords": ["sentinel"],
+        "trigger": { "event": "WHEN_PLACED", "onSelfOnly": true },
+        "optional": true,
+        "conditions": [],
+        "costs": [{ "do": "discard", "amount": 1 }],
+        "effects": [{ "do": "cannotBeHit", "target": { "kind": "choose", "owner": "self", "zone": "field", "min": 1, "max": 1 }, "duration": "battle" }]
+      }
+    ]
+  },
+  {
+    "id": "golden-cont-soul-scale",
+    "name": "Sacred Dragon, Solarius",
+    "verbatimText": "[CONT](VC): During your turn, this unit gets [Power]+2000 for each card in your soul.",
+    "expectedAbilities": [
+      {
+        "id": "solarius-cont",
+        "type": "cont",
+        "activeZones": ["VC"],
+        "optional": false,
+        "conditions": [{ "check": "isOwnTurn" }],
+        "costs": [],
+        "effects": [{ "do": "powerBoost", "target": { "kind": "ref", "ref": "self" }, "amount": 2000, "duration": "game", "scaleByZone": "soul" }]
+      }
+    ]
+  },
+  {
+    "id": "golden-act-call",
+    "name": "Sovereign Blade, Aurelius",
+    "verbatimText": "[ACT](VC)[1/Turn]: [COST][Counter-Blast 1], search your deck for up to one grade 2 or less card, call it to (RC), shuffle your deck, and all of your front row units get [Power]+5000 until end of turn.",
+    "expectedAbilities": [
+      {
+        "id": "sovereign-act",
+        "type": "act",
+        "activeZones": ["VC"],
+        "limit": { "perTurn": 1 },
+        "optional": false,
+        "conditions": [],
+        "costs": [{ "do": "counterBlast", "amount": 1 }],
+        "effects": [
+          { "do": "superiorCall", "fromZone": "deck", "owner": "self", "amount": 1, "upTo": true, "filter": { "gradeMax": 2 }, "orientation": "stand", "openCircleOnly": true },
+          { "do": "powerBoost", "target": { "kind": "all", "owner": "self", "zone": "field", "filter": { "row": "front" } }, "amount": 5000, "duration": "turn" }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "golden-order-draw-sc",
+    "name": "Banner of the Oath",
+    "verbatimText": "Draw a card, and Soul-Charge 2.",
+    "expectedAbilities": [
+      {
+        "id": "banner-order",
+        "type": "order",
+        "activeZones": ["ALL"],
+        "optional": false,
+        "conditions": [],
+        "costs": [],
+        "effects": [
+          { "do": "draw", "player": "self", "amount": 1 },
+          { "do": "soulCharge", "player": "self", "amount": 2 }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "golden-g-guard",
+    "name": "Sacred Bastion Seraph",
+    "verbatimText": "[G Guardian] [AUTO](GC): When placed, if you have two or more rear-guards, this unit gets [Shield]+15000 until end of that battle.",
+    "expectedAbilities": [
+      {
+        "id": "bastion-shield",
+        "type": "auto",
+        "activeZones": ["GC"],
+        "keywords": ["gGuardian"],
+        "trigger": { "event": "WHEN_PLACED", "onSelfOnly": true },
+        "optional": false,
+        "conditions": [{ "check": "countInZone", "owner": "self", "zone": "RC", "min": 2 }],
+        "costs": [],
+        "effects": [{ "do": "shieldMod", "target": { "kind": "ref", "ref": "self" }, "amount": 15000, "duration": "battle" }]
+      }
+    ]
+  }
+]
