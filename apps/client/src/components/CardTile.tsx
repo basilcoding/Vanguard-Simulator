@@ -5,6 +5,7 @@ import { CheckCircle2, Lock, Shield, Skull, Sparkles, Sword, Wrench } from 'luci
 import type { CardDefinition } from '@vanguard/schema';
 import type { SanitizedCardView } from '@vanguard/protocol';
 import { PowerBreakdownList } from './PowerBreakdownList.js';
+import { getCardImageUrl } from '../utils/cardImage.js';
 
 interface CardTileProps {
   instance?: SanitizedCardView;
@@ -232,8 +233,9 @@ export const CardTile: React.FC<CardTileProps> = ({
                   }`}
                 >
                   <img
-                    src={`/api/admin/images/${def.id}`}
+                    src={getCardImageUrl(def)}
                     alt={def.name}
+                    decoding="async"
                     className="w-full h-full object-contain drop-shadow-2xl"
                   />
                 </div>
@@ -326,8 +328,9 @@ export const CardTile: React.FC<CardTileProps> = ({
           {hasImage && !faceDown ? (
             <>
               <img
-                src={`/api/admin/images/${def.id}`}
+                src={getCardImageUrl(def)}
                 alt={def.name}
+                decoding="async"
                 onError={() => setImgBroken(true)}
                 className="absolute inset-0 w-full h-full object-cover opacity-100"
               />
@@ -485,9 +488,10 @@ export const CardTile: React.FC<CardTileProps> = ({
         >
           {hasImage ? (
             <img
-              src={`/api/admin/images/${def.id}`}
+              src={getCardImageUrl(def)}
               alt={def.name}
               draggable={false}
+              decoding="async"
               onError={() => setImgBroken(true)}
               className={`w-full h-full ${effectiveSize === 'full' || isCrestCard ? 'object-contain bg-transparent' : 'object-cover'} opacity-100`}
             />

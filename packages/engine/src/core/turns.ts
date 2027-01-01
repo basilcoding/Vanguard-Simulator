@@ -486,7 +486,10 @@ function startTurn(state: GameState, isResume = false): void {
   const pid = state.turnPlayer;
   const p = state.players[pid];
   if (!isResume) {
-    p.ordersPlayedThisTurn = 0;
+    // CR 11.8.2.1.1: Order limit (1 per turn) resets for BOTH players each turn so the
+    // defending player can still play a Blitz Order after playing a Normal Order on their turn.
+    state.players.p0.ordersPlayedThisTurn = 0;
+    state.players.p1.ordersPlayedThisTurn = 0;
     p.calledToFieldOrGCThisTurn = 0;
     p.calledFromSoulThisTurn = 0;
     p.calledFromSoulDuringBattlePhase = 0;
@@ -2001,6 +2004,40 @@ function executeActionInternal(state: GameState, action: GameAction): void {
           (state.players[srcCard.controller].totalAbilitiesActivatedThisGame ?? 0) + 1;
       }
       settle(state);
+    } else if (kind === 'orderTargets') {
+      const srcUid = cont['sourceCardUid'] as string;
+      const ab = cont['ability'] as Ability;
+      const fromZone = cont['fromZone'] as ExecutionContext['fromZone'];
+      const effectiveCosts = (cont['effectiveCosts'] as Cost[] | undefined) ?? ab.costs;
+      const orderCardSubType = cont['orderCardSubType'] as string | undefined;
+      const srcCard = state.cards[srcUid];
+      if (srcCard) {
+        const ctx: ExecutionContext = {
+          sourceCardUid: srcUid,
+          sourceCardName: state.registry[srcCard.defId]?.name ?? srcUid,
+          abilityId: ab.id,
+          chosenTargetUids: action.selectedOptionIds,
+          fromZone,
+        };
+        const costPaused = payCostsWithPrompts(state, srcCard, effectiveCosts, ctx, {
+          remainingEffects: ab.effects,
+          abilityToMarkUsed: ab,
+          orderCardSubType,
+        });
+        if (costPaused) return;
+        for (let i = 0; i < ab.effects.length; i++) {
+          const paused = executeEffectPrimitive(state, srcCard, ab.effects[i]!, ctx, {
+            remainingEffects: ab.effects.slice(i + 1),
+            abilityToMarkUsed: ab,
+          });
+          if (paused) {
+            finalizeOrderCardZone(state, srcUid, srcCard.controller, orderCardSubType);
+            return;
+          }
+        }
+        finalizeOrderCardZone(state, srcUid, srcCard.controller, orderCardSubType);
+      }
+      settle(state);
     } else if (kind === 'payCostOption') {
       const costOptions = (cont['costOptions'] as Cost[] | undefined) ?? [];
       const remainingCosts = (cont['remainingCosts'] as Cost[] | undefined) ?? [];
@@ -3476,6 +3513,47 @@ function executeActionInternal(state: GameState, action: GameAction): void {
             abilityId: ab.id,
             fromZone,
           };
+          const chooseEff = state.interactivePrompts
+            ? ab.effects.find((e) => 'target' in e && e.target.kind === 'choose')
+            : undefined;
+          if (chooseEff && 'target' in chooseEff && chooseEff.target.kind === 'choose') {
+            const sel = chooseEff.target;
+            const pool = resolveCandidateTargets(state, card, { ...sel, kind: 'all' }, ctx);
+            if (pool.length > sel.max || (sel.upTo && pool.length > 0)) {
+              const abDesc = describeSpecificAbility(def, ab);
+              const attackedSet = new Set(state.battle.attackedUnitUids);
+              state.pendingDecision = {
+                id: nextUid(state, 'dec'),
+                player,
+                kind: 'chooseTargets',
+                title: `${def.name} ${abDesc.badge}: Choose ${sel.upTo ? `up to ${Math.min(sel.max, pool.length)} target(s) (or Skip)` : `${Math.min(sel.max, pool.length)} target(s)`} — ${abDesc.shortSummary}`,
+                sourceCardUid: card.uid,
+                sourceCardName: def.name,
+                ruleId: '11.8.4',
+                minChoices: sel.upTo ? 0 : Math.min(sel.min, pool.length),
+                maxChoices: Math.min(sel.max, pool.length),
+                options: pool.map((u) => {
+                  const tc = state.cards[u]!;
+                  const atkTag = attackedSet.has(u) ? ' ★ BEING ATTACKED' : '';
+                  return {
+                    id: u,
+                    label: `${state.registry[tc.defId]?.name ?? u} (${tc.circleId ?? tc.zone}${atkTag})`,
+                    cardUid: u,
+                    circleId: tc.circleId ?? undefined,
+                  };
+                }),
+                continuation: {
+                  kind: 'orderTargets',
+                  sourceCardUid: card.uid,
+                  ability: ab,
+                  fromZone,
+                  effectiveCosts,
+                  orderCardSubType: def.subType,
+                },
+              };
+              return;
+            }
+          }
           const costPaused = payCostsWithPrompts(state, card, effectiveCosts, ctx, {
             remainingEffects: ab.effects,
             abilityToMarkUsed: ab,

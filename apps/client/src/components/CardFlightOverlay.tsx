@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import type { CardDefinition, GameEvent, PlayerId } from '@vanguard/schema';
+import { getCardImageUrl } from '../utils/cardImage.js';
 
 interface FlightItem {
   id: string;
@@ -185,14 +186,16 @@ export const CardFlightOverlay: React.FC<CardFlightOverlayProps> = ({
               <img
                 src="/card-back.webp"
                 alt="Flying card"
+                decoding="async"
                 className="w-full h-full object-cover"
               />
             ) : (
               <div className="relative w-full h-full bg-gradient-to-b from-slate-800 to-slate-950 flex flex-col justify-between p-1">
                 {f.cardDef.imagePath && (
                   <img
-                    src={`/api/admin/images/${f.cardDef.id}`}
+                    src={getCardImageUrl(f.cardDef)}
                     alt={f.cardDef.name}
+                    decoding="async"
                     className="absolute inset-0 w-full h-full object-cover opacity-55"
                   />
                 )}

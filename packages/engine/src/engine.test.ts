@@ -12,6 +12,7 @@ import {
   setupMatch,
 } from './index.js';
 import { describeSpecificAbility } from './core/ability-text.js';
+import { getEffectiveCBCost, startDominatedAttack } from './core/primitives.js';
 import { resolveTriggerZoneCard } from './core/settle.js';
 
 function makeVanilla(id: string, name: string, grade: number, power: number, opts?: Partial<CardDefinition>): CardDefinition {
@@ -5442,6 +5443,386 @@ describe('@vanguard/engine core', () => {
     s = applyAction(s, { type: 'RESOLVE_DECISION', player: 'p0', decisionId: s.pendingDecision!.id, selectedOptionIds: [p0Dm[0]!] }).state;
     expect(s.players.p0.zoneOrder.damage.length).toBe(2);
     expect(s.events.slice(evsBeforeThird).some((e) => e.type === 'TRIGGER_RESOLVED' && e.summary.includes('no heal'))).toBe(true);
+    assertInvariants(s);
+  });
+
+  it('Sparkling Megatrick lets player choose between Stride VG and Heart for CB discount without cross-spill', () => {
+    const g0 = makeVanilla('sm-g0', 'Starter', 0, 6000);
+    const harriHeart = makeVanilla('sm-heart', 'Masked Magician, Harri', 3, 13000, {
+      abilities: [
+        {
+          id: 'mmh-cb',
+          type: 'auto',
+          activeZones: ['VC'],
+          optional: true,
+          conditions: [],
+          costs: [{ do: 'counterBlast', amount: 1 }],
+          effects: [],
+        },
+      ],
+    });
+    const dragonHarri = makeVanilla('sm-stride', 'Dragon Masquerade, Harri', 4, 15000, {
+      subType: 'G',
+      abilities: [
+        {
+          id: 'dmh-cb',
+          type: 'auto',
+          activeZones: ['VC'],
+          optional: true,
+          conditions: [],
+          costs: [{ do: 'counterBlast', amount: 1 }],
+          effects: [],
+        },
+      ],
+    });
+    const sparkling = makeVanilla('sm-sparkling', 'Sparkling Megatrick of the Crescent Moon', 3, 0, {
+      mainType: 'order',
+      subType: 'normal',
+      shield: null,
+      critical: 0,
+      abilities: [
+        {
+          id: 'mxxsmedv-2',
+          type: 'auto',
+          activeZones: ['drop', 'hand'],
+          trigger: {
+            event: 'CARD_MOVED',
+            fromZone: 'hand',
+            toZone: 'drop',
+            controller: 'self',
+            isStrideCost: true,
+            onSelfOnly: true,
+          },
+          optional: false,
+          conditions: [],
+          costs: [],
+          effects: [
+            {
+              do: 'reduceNextCBCost',
+              target: { kind: 'choose', owner: 'self', zone: 'VC', min: 1, max: 1 },
+              amount: 1,
+              duration: 'turn',
+            },
+          ],
+        },
+      ],
+    });
+    const reg: FrozenRegistry = {
+      [g0.id]: g0,
+      [harriHeart.id]: harriHeart,
+      [dragonHarri.id]: dragonHarri,
+      [sparkling.id]: sparkling,
+    };
+
+    const runScenario = (pick: 'heart' | 'stride') => {
+      let s = setupMatch({
+        matchId: `sparkling-${pick}`,
+        format: 'premium',
+        seed: 21,
+        interactivePrompts: true,
+        registry: reg,
+        players: {
+          p0: { name: 'Harri', mainDeckIds: [...Array(4).fill(sparkling.id), ...Array(46).fill(g0.id)], rideDeckIds: [g0.id, harriHeart.id], gDeckIds: [dragonHarri.id] },
+          p1: { name: 'Opp', mainDeckIds: Array(50).fill(g0.id), rideDeckIds: [g0.id, harriHeart.id], gDeckIds: [] },
+        },
+      });
+      while (s.pendingDecision?.kind === 'mulligan') {
+        s = applyAction(s, { type: 'RESOLVE_DECISION', player: s.pendingDecision.player, decisionId: s.pendingDecision.id, selectedOptionIds: [] }).state;
+      }
+      const p0Heart = s.players.p0.zoneOrder.rideDeck.find((u) => s.cards[u]!.defId === harriHeart.id)!;
+      const p1Heart = s.players.p1.zoneOrder.rideDeck.find((u) => s.cards[u]!.defId === harriHeart.id)!;
+      const p0Stride = s.players.p0.zoneOrder.gZone[0]!;
+      const p0Spark = Object.values(s.cards).find((c) => c.owner === 'p0' && c.defId === sparkling.id && c.zone === 'deck')!;
+      moveCard(s, s.players.p0.circles['VC']!.unitUids[0]!, 'soul', 'p0', 'prep');
+      moveCard(s, p0Heart, 'vanguardCircle', 'p0', 'prep', { toCircleId: 'VC' });
+      moveCard(s, s.players.p1.circles['VC']!.unitUids[0]!, 'soul', 'p1', 'prep');
+      moveCard(s, p1Heart, 'vanguardCircle', 'p1', 'prep', { toCircleId: 'VC' });
+      moveCard(s, p0Spark.uid, 'hand', 'p0', 'prep');
+      s.turnPlayer = 'p0';
+      s.turnNumber = 4;
+      s.phase = 'stride';
+      s.vgAtTurnStartGrade = 3;
+      s.pendingDecision = null;
+
+      s = applyAction(s, { type: 'STRIDE', player: 'p0', gCardUid: p0Stride, discardUids: [p0Spark.uid] }).state;
+      expect(s.pendingDecision?.kind).toBe('chooseTargets');
+      expect(s.pendingDecision?.options.map((o) => o.id).sort()).toEqual([p0Heart, p0Stride].sort());
+      const heartOpt = s.pendingDecision!.options.find((o) => o.id === p0Heart)!;
+      const strideOpt = s.pendingDecision!.options.find((o) => o.id === p0Stride)!;
+      expect(heartOpt.label).toContain('Heart');
+      expect(strideOpt.label).toContain('Vanguard');
+
+      s = applyAction(s, {
+        type: 'RESOLVE_DECISION',
+        player: 'p0',
+        decisionId: s.pendingDecision!.id,
+        selectedOptionIds: [pick === 'heart' ? p0Heart : p0Stride],
+      }).state;
+
+      if (pick === 'heart') {
+        expect(getEffectiveCBCost(s, s.cards[p0Heart]!, 1)).toBe(0);
+        expect(getEffectiveCBCost(s, s.cards[p0Stride]!, 1)).toBe(1);
+      } else {
+        expect(getEffectiveCBCost(s, s.cards[p0Stride]!, 1)).toBe(0);
+        expect(getEffectiveCBCost(s, s.cards[p0Heart]!, 1)).toBe(1);
+      }
+      assertInvariants(s);
+    };
+
+    runScenario('heart');
+    runScenario('stride');
+  });
+
+  it('resets ordersPlayedThisTurn for both players so Blitz Orders work after playing a Normal Order on own turn', () => {
+    const g0 = makeVanilla('wtd-g0', 'Starter', 0, 6000);
+    const g3 = makeVanilla('wtd-g3', 'Grade 3 VG', 3, 13000);
+    const normalOrd = makeVanilla('wtd-norm', 'Normal Order', 1, 0, {
+      mainType: 'order',
+      subType: 'normal',
+      shield: null,
+      critical: 0,
+      abilities: [
+        {
+          id: 'norm-ord',
+          type: 'order',
+          activeZones: ['hand'],
+          optional: false,
+          conditions: [],
+          costs: [],
+          effects: [{ do: 'powerBoost', target: { kind: 'ref', ref: 'vanguard' }, amount: 5000, duration: 'turn' }],
+        },
+      ],
+    });
+    const walkTheDark = makeVanilla('wtd-blitz', 'Walk the Dark!', 3, 0, {
+      mainType: 'order',
+      subType: 'blitz',
+      shield: null,
+      critical: 0,
+      abilities: [
+        {
+          id: 'walk-the-dark-order',
+          type: 'order',
+          activeZones: ['hand', 'soul'],
+          optional: false,
+          conditions: [],
+          costs: [{ do: 'energyBlast', amount: 3 }],
+          effects: [
+            { do: 'powerBoost', target: { kind: 'ref', ref: 'attackedUnit' }, amount: 15000, duration: 'battle' },
+            {
+              do: 'conditional',
+              condition: { check: 'playedFromZone', zone: 'soul' },
+              thenEffects: [{ do: 'moveToZone', target: { kind: 'ref', ref: 'self' }, toZone: 'deckBottom' }],
+            },
+          ],
+        },
+      ],
+    });
+    const reg: FrozenRegistry = {
+      [g0.id]: g0,
+      [g3.id]: g3,
+      [normalOrd.id]: normalOrd,
+      [walkTheDark.id]: walkTheDark,
+    };
+
+    let s = setupMatch({
+      matchId: 'wtd-blitz-reset',
+      format: 'standard',
+      seed: 31,
+      interactivePrompts: true,
+      registry: reg,
+      players: {
+        p0: { name: 'Def', mainDeckIds: [...Array(4).fill(normalOrd.id), ...Array(4).fill(walkTheDark.id), ...Array(42).fill(g0.id)], rideDeckIds: [g0.id, g3.id] },
+        p1: { name: 'Atk', mainDeckIds: Array(50).fill(g0.id), rideDeckIds: [g0.id, g3.id] },
+      },
+    });
+    while (s.pendingDecision?.kind === 'mulligan') {
+      s = applyAction(s, { type: 'RESOLVE_DECISION', player: s.pendingDecision.player, decisionId: s.pendingDecision.id, selectedOptionIds: [] }).state;
+    }
+
+    const p0G3 = s.players.p0.zoneOrder.rideDeck.find((u) => s.cards[u]!.defId === g3.id)!;
+    const p1G3 = s.players.p1.zoneOrder.rideDeck.find((u) => s.cards[u]!.defId === g3.id)!;
+    const p0Norm = Object.values(s.cards).find((c) => c.owner === 'p0' && c.defId === normalOrd.id && c.zone === 'deck')!;
+    const [p0BlitzHand, p0BlitzSoul] = Object.values(s.cards)
+      .filter((c) => c.owner === 'p0' && c.defId === walkTheDark.id && c.zone === 'deck')
+      .slice(0, 2);
+    const p0Rg = Object.values(s.cards).find((c) => c.owner === 'p0' && c.defId === g0.id && c.zone === 'deck')!;
+    moveCard(s, s.players.p0.circles['VC']!.unitUids[0]!, 'soul', 'p0', 'prep');
+    moveCard(s, p0G3, 'vanguardCircle', 'p0', 'prep', { toCircleId: 'VC' });
+    moveCard(s, s.players.p1.circles['VC']!.unitUids[0]!, 'soul', 'p1', 'prep');
+    moveCard(s, p1G3, 'vanguardCircle', 'p1', 'prep', { toCircleId: 'VC' });
+    moveCard(s, p0Rg.uid, 'rearGuardCircle', 'p0', 'prep', { toCircleId: 'RC_LF' });
+    moveCard(s, p0Norm.uid, 'hand', 'p0', 'prep');
+    moveCard(s, p0BlitzHand!.uid, 'hand', 'p0', 'prep');
+    moveCard(s, p0BlitzSoul!.uid, 'soul', 'p0', 'prep');
+    s.turnPlayer = 'p0';
+    s.turnNumber = 6;
+    s.phase = 'main';
+    s.players.p0.energy = 6;
+    s.players.p0.energyLimit = 10;
+    s.pendingDecision = null;
+
+    // p0 plays a Normal Order on Turn 6 (ordersPlayedThisTurn = 1)
+    s = applyAction(s, { type: 'PLAY_ORDER', player: 'p0', cardUid: p0Norm.uid }).state;
+    expect(s.players.p0.ordersPlayedThisTurn).toBe(1);
+
+    // End p0's turn -> Turn 7 (p1's turn): p0.ordersPlayedThisTurn MUST reset to 0!
+    s = applyAction(s, { type: 'PASS_STEP', player: 'p0' }).state; // main -> battle
+    s = applyAction(s, { type: 'CHOOSE_TO_ATTACK', player: 'p0', shouldAttack: false }).state; // end battle -> p1 turn
+    if (s.pendingDecision?.kind === 'clickDeck') {
+      s = applyAction(s, { type: 'RESOLVE_DECISION', player: s.pendingDecision.player, decisionId: s.pendingDecision.id, selectedOptionIds: ['click_deck'] }).state;
+    }
+    expect(s.turnPlayer).toBe('p1');
+    expect(s.players.p0.ordersPlayedThisTurn).toBe(0);
+
+    // Jump to p1 battle declaring attack on p0's VG (NOT RC_LF!)
+    s.phase = 'battle';
+    s.battleStep = 'attack';
+    s.cards[p1G3]!.orientation = 'stand';
+    s = applyAction(s, { type: 'DECLARE_ATTACK', player: 'p1', attackerUid: p1G3, targetUid: p0G3 }).state;
+    expect(s.battleStep).toBe('guard');
+
+    const blitzActs = getLegalActions(s, 'p0').filter((a) => a.type === 'BLITZ_ORDER');
+    expect(blitzActs.map((a) => a.cardUid)).toContain(p0BlitzHand!.uid);
+    expect(blitzActs.map((a) => a.cardUid)).toContain(p0BlitzSoul!.uid);
+
+    // Playing Walk the Dark! from hand buffs attacked VG (+15000), NOT RC_LF, and sends it to drop
+    const sHand = applyAction(s, { type: 'BLITZ_ORDER', player: 'p0', cardUid: p0BlitzHand!.uid }).state;
+    expect(getComputedCardInfo(sHand, p0G3).power).toBe(28000);
+    expect(getComputedCardInfo(sHand, p0Rg.uid).power).toBe(6000);
+    expect(sHand.cards[p0BlitzHand!.uid]!.zone).toBe('drop');
+    assertInvariants(sHand);
+
+    // Playing Walk the Dark! from soul buffs attacked VG (+15000) and puts it on deck bottom
+    const sSoul = applyAction(s, { type: 'BLITZ_ORDER', player: 'p0', cardUid: p0BlitzSoul!.uid }).state;
+    expect(getComputedCardInfo(sSoul, p0G3).power).toBe(28000);
+    expect(getComputedCardInfo(sSoul, p0Rg.uid).power).toBe(6000);
+    const p0Deck = sSoul.players.p0.zoneOrder.deck;
+    expect(p0Deck[p0Deck.length - 1]).toBe(p0BlitzSoul!.uid);
+    assertInvariants(sSoul);
+  });
+
+  it('does not trigger Fuurai or Sekiei when attacking with a dominated opponent vanguard, while Genkai triggers and own VG triggers normally', () => {
+    const g0 = makeVanilla('dom-g0', 'Starter', 0, 6000);
+    const g3 = makeVanilla('dom-g3', 'Shiranui', 3, 13000);
+    const oppG3 = makeVanilla('dom-opp-g3', 'Opp VG', 3, 13000);
+    const g4 = makeVanilla('dom-g4', 'Mukuro', 4, 15000, { subType: 'G' });
+    const fuurai = makeVanilla('dom-fuurai', 'Stealth Dragon, Fuurai', 2, 10000, {
+      abilities: [
+        {
+          id: 'fuurai-auto',
+          type: 'auto',
+          activeZones: ['RC'],
+          keywords: ['GB1'],
+          trigger: { event: 'WHEN_ATTACKS', controller: 'self', subjectZone: 'VC', onSelfOnly: false },
+          optional: true,
+          conditions: [],
+          costs: [],
+          effects: [{ do: 'stand', target: { kind: 'ref', ref: 'self' } }],
+        },
+      ],
+    });
+    const sekiei = makeVanilla('dom-sekiei', 'Stealth Dragon, Sekiei', 2, 10000, {
+      abilities: [
+        {
+          id: 'sekiei-auto',
+          type: 'auto',
+          activeZones: ['RC'],
+          trigger: { event: 'WHEN_ATTACKS', controller: 'self', subjectZone: 'VC', onSelfOnly: false },
+          optional: true,
+          conditions: [],
+          costs: [],
+          effects: [{ do: 'powerBoost', target: { kind: 'ref', ref: 'self' }, amount: 5000, duration: 'turn' }],
+        },
+      ],
+    });
+    const genkai = makeVanilla('dom-genkai', 'Stealth Dragon, Genkai', 2, 10000, {
+      abilities: [
+        {
+          id: 'genkai-auto',
+          type: 'auto',
+          activeZones: ['RC'],
+          trigger: {
+            event: 'WHEN_ATTACKS',
+            controller: 'self',
+            attackTargetKind: 'any',
+            subjectDominated: true,
+            onSelfOnly: false,
+          },
+          optional: true,
+          conditions: [],
+          costs: [],
+          effects: [{ do: 'powerBoost', target: { kind: 'ref', ref: 'self' }, amount: 5000, duration: 'turn' }],
+        },
+      ],
+    });
+    const reg: FrozenRegistry = {
+      [g0.id]: g0,
+      [g3.id]: g3,
+      [oppG3.id]: oppG3,
+      [g4.id]: g4,
+      [fuurai.id]: fuurai,
+      [sekiei.id]: sekiei,
+      [genkai.id]: genkai,
+    };
+
+    let s = setupMatch({
+      matchId: 'dominated-vg-no-fuurai',
+      format: 'premium',
+      seed: 41,
+      interactivePrompts: true,
+      registry: reg,
+      players: {
+        p0: { name: 'Shiranui', mainDeckIds: [...Array(4).fill(fuurai.id), ...Array(4).fill(sekiei.id), ...Array(4).fill(genkai.id), ...Array(38).fill(g0.id)], rideDeckIds: [g0.id, g3.id], gDeckIds: [g4.id, g4.id] },
+        p1: { name: 'Opp', mainDeckIds: Array(50).fill(g0.id), rideDeckIds: [g0.id, oppG3.id], gDeckIds: [] },
+      },
+    });
+    while (s.pendingDecision?.kind === 'mulligan') {
+      s = applyAction(s, { type: 'RESOLVE_DECISION', player: s.pendingDecision.player, decisionId: s.pendingDecision.id, selectedOptionIds: [] }).state;
+    }
+
+    const p0G3 = s.players.p0.zoneOrder.rideDeck.find((u) => s.cards[u]!.defId === g3.id)!;
+    const p1G3 = s.players.p1.zoneOrder.rideDeck.find((u) => s.cards[u]!.defId === oppG3.id)!;
+    const p0G4 = s.players.p0.zoneOrder.gZone[0]!;
+    s.cards[s.players.p0.zoneOrder.gZone[1]!]!.facing = 'faceUp'; // GB1 active
+    const p0Fuurai = Object.values(s.cards).find((c) => c.owner === 'p0' && c.defId === fuurai.id && c.zone === 'deck')!;
+    const p0Sekiei = Object.values(s.cards).find((c) => c.owner === 'p0' && c.defId === sekiei.id && c.zone === 'deck')!;
+    const p0Genkai = Object.values(s.cards).find((c) => c.owner === 'p0' && c.defId === genkai.id && c.zone === 'deck')!;
+    const p1Rg = Object.values(s.cards).find((c) => c.owner === 'p1' && c.defId === g0.id && c.zone === 'deck')!;
+    moveCard(s, s.players.p0.circles['VC']!.unitUids[0]!, 'soul', 'p0', 'prep');
+    moveCard(s, p0G3, 'vanguardCircle', 'p0', 'prep', { toCircleId: 'VC' });
+    moveCard(s, p0G4, 'vanguardCircle', 'p0', 'prep', { toCircleId: 'VC', isStrideOrHeartTransition: true, facing: 'faceUp' });
+    moveCard(s, s.players.p1.circles['VC']!.unitUids[0]!, 'soul', 'p1', 'prep');
+    moveCard(s, p1G3, 'vanguardCircle', 'p1', 'prep', { toCircleId: 'VC' });
+    moveCard(s, p0Fuurai.uid, 'rearGuardCircle', 'p0', 'prep', { toCircleId: 'RC_LF' });
+    moveCard(s, p0Sekiei.uid, 'rearGuardCircle', 'p0', 'prep', { toCircleId: 'RC_RF' });
+    moveCard(s, p0Genkai.uid, 'rearGuardCircle', 'p0', 'prep', { toCircleId: 'RC_LB' });
+    moveCard(s, p1Rg.uid, 'rearGuardCircle', 'p1', 'prep', { toCircleId: 'RC_LF' });
+    s.turnPlayer = 'p0';
+    s.turnNumber = 4;
+    s.phase = 'battle';
+    s.battleStep = 'attack';
+    s.pendingDecision = null;
+
+    // Dominate opponent's vanguard to attack opponent's rear-guard -> ONLY Genkai triggers!
+    expect(startDominatedAttack(s, 'p0', p1G3, 'rearGuard', { explicitTargetUid: p1Rg.uid })).toBe(true);
+    expect(s.standbyAutos.map((a) => a.sourceCardUid)).toEqual([p0Genkai.uid]);
+    s.standbyAutos = [];
+    s.cards[p1G3]!.isDominated = false;
+    s.cards[p1G3]!.dominatingPlayer = null;
+    s.battle.attackingUnitUid = null;
+    s.battle.attackedUnitUids = [];
+    s.battle.awaitingGuardStep = false;
+    s.phase = 'battle';
+    s.battleStep = 'attack';
+    s.cards[p0G4]!.orientation = 'stand';
+
+    // Now p0's OWN vanguard attacks p1's VG -> Fuurai and Sekiei DO trigger (and Genkai does NOT)!
+    s = applyAction(s, { type: 'DECLARE_ATTACK', player: 'p0', attackerUid: p0G4, targetUid: p1G3 }).state;
+    const promptedUids =
+      s.pendingDecision?.kind === 'chooseStandbyAuto'
+        ? s.pendingDecision.options.map((o) => s.standbyAutos.find((a) => a.id === o.id)?.sourceCardUid)
+        : [s.pendingDecision?.sourceCardUid];
+    expect(promptedUids.sort()).toEqual([p0Fuurai.uid, p0Sekiei.uid].sort());
     assertInvariants(s);
   });
 });

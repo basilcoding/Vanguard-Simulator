@@ -43,7 +43,17 @@ export async function buildServer(opts?: {
   const repoRoot = opts?.repoRoot ?? resolveRepoRoot();
   if (!opts?.skipEnvFile) loadEnvIfPresent(repoRoot);
 
-  const dbPath = opts?.dbPath ?? process.env['SQLITE_PATH'] ?? path.join(repoRoot, 'data', 'vanguard.db');
+  const serverDir = path.join(repoRoot, 'apps', 'server');
+  const configuredDb = process.env['SQLITE_PATH'];
+  const dbPath =
+    opts?.dbPath ??
+    (configuredDb
+      ? path.isAbsolute(configuredDb)
+        ? configuredDb
+        : path.resolve(serverDir, configuredDb)
+      : fs.existsSync(path.join(serverDir, 'data', 'vanguard.db'))
+        ? path.join(serverDir, 'data', 'vanguard.db')
+        : path.join(repoRoot, 'data', 'vanguard.db'));
   const imagesDir = opts?.imagesDir ?? path.join(repoRoot, 'data', 'images');
   const processedImagesDir = path.join(imagesDir, 'processed');
   const reportsDir = opts?.reportsDir ?? path.join(repoRoot, 'data', 'reports');
@@ -58,6 +68,52 @@ export async function buildServer(opts?: {
   await app.register(websocket);
 
   registerRoutes(app, { db, roomManager, repoRoot, imagesDir, processedImagesDir });
+
+  // Serve built client SPA from the same origin/port when available (ideal for single-tunnel ngrok play)
+  const clientDistDir = path.join(repoRoot, 'apps', 'client', 'dist');
+  const clientIndexHtml = path.join(clientDistDir, 'index.html');
+  const staticMimeMap: Record<string, string> = {
+    '.html': 'text/html; charset=utf-8',
+    '.js': 'text/javascript; charset=utf-8',
+    '.css': 'text/css; charset=utf-8',
+    '.json': 'application/json; charset=utf-8',
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.webp': 'image/webp',
+    '.svg': 'image/svg+xml',
+    '.ico': 'image/x-icon',
+    '.woff2': 'font/woff2',
+    '.map': 'application/json; charset=utf-8',
+  };
+  app.setNotFoundHandler(async (req, reply) => {
+    const rawPath = (req.url.split('?')[0] ?? '/');
+    if (
+      (req.method !== 'GET' && req.method !== 'HEAD') ||
+      rawPath.startsWith('/api/') ||
+      rawPath === '/api' ||
+      rawPath === '/ws' ||
+      !fs.existsSync(clientIndexHtml)
+    ) {
+      return reply.code(404).send({ error: 'Not Found' });
+    }
+    const decoded = decodeURIComponent(rawPath);
+    const candidate = path.resolve(clientDistDir, `.${decoded === '/' ? '/index.html' : decoded}`);
+    const isSafe = candidate === clientDistDir || candidate.startsWith(clientDistDir + path.sep);
+    const targetFile =
+      isSafe && fs.existsSync(candidate) && fs.statSync(candidate).isFile()
+        ? candidate
+        : clientIndexHtml;
+    const ext = path.extname(targetFile).toLowerCase();
+    const mime = staticMimeMap[ext] ?? 'application/octet-stream';
+    const rel = path.relative(clientDistDir, targetFile).replace(/\\/g, '/');
+    const isImmutableAsset = rel.startsWith('assets/') || rel === 'card-back.webp';
+    reply.header(
+      'Cache-Control',
+      isImmutableAsset ? 'public, max-age=31536000, immutable' : 'no-cache',
+    );
+    return reply.type(mime).send(fs.readFileSync(targetFile));
+  });
 
   app.get('/ws', { websocket: true }, (socket, req) => {
     const query = (req.query ?? {}) as { roomId?: string; playerId?: string; name?: string; token?: string };

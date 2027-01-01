@@ -49,16 +49,41 @@ export function scanLocalImageDirectory(
   const queued: Array<{ cardId: string; imagePath: string }> = [];
   const now = new Date().toISOString();
 
+  // Collect all already-registered image paths & basenames so re-scanning never creates duplicates
+  // for cards previously uploaded with timestamp/random suffixes.
+  const existingRows = db.select().from(cardsTable).all();
+  const existingIds = new Set(existingRows.map((r) => r.id));
+  const existingPaths = new Set<string>();
+  const existingBasenames = new Set<string>();
+  for (const row of existingRows) {
+    try {
+      const def = JSON.parse(row.definitionJson) as CardDefinition;
+      if (def.imagePath) {
+        existingPaths.add(path.resolve(def.imagePath).toLowerCase());
+        existingBasenames.add(path.basename(def.imagePath).toLowerCase());
+      }
+    } catch {
+      // ignore malformed rows
+    }
+  }
+
   for (const file of files) {
     const fullPath = path.join(imagesDir, file);
+    const resolvedLower = path.resolve(fullPath).toLowerCase();
+    const baseLower = path.basename(file).toLowerCase();
     const slug = path
       .basename(file, path.extname(file))
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-');
     const cardId = `img-${slug}`;
 
-    const existing = db.select().from(cardsTable).where(eq(cardsTable.id, cardId)).get();
-    if (existing) continue;
+    if (
+      existingIds.has(cardId) ||
+      existingPaths.has(resolvedLower) ||
+      existingBasenames.has(baseLower)
+    ) {
+      continue;
+    }
 
     const placeholderDef: CardDefinition = CardDefinitionSchema.parse({
       id: cardId,

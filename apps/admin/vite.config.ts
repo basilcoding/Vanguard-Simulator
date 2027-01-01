@@ -9,6 +9,7 @@ export default defineConfig({
   },
   server: {
     port: 5174,
+    allowedHosts: true,
     proxy: {
       '/api': 'http://localhost:4000',
     },

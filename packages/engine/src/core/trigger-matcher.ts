@@ -128,6 +128,16 @@ function doesAbilityMatchTrigger(
   if (ab.trigger.subjectZone && ctx.subjectCardUid) {
     const sc = state.cards[ctx.subjectCardUid];
     if (!sc || !matchesZoneScope(sc, ab.trigger.subjectZone)) return false;
+    // Dominated opponent units are never "your vanguard" or "your rear-guard" unless
+    // the trigger explicitly opts in via subjectDominated: true.
+    if (
+      (ab.trigger.subjectZone === 'VC' || ab.trigger.subjectZone === 'RC') &&
+      ab.trigger.controller === 'self' &&
+      ab.trigger.subjectDominated === undefined &&
+      (ctx.subjectDominated || sc.owner !== card.controller)
+    ) {
+      return false;
+    }
   }
   if (ab.trigger.subjectDominated !== undefined && Boolean(ctx.subjectDominated) !== ab.trigger.subjectDominated) {
     return false;

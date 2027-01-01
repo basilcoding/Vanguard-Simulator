@@ -15,6 +15,7 @@ import type {
   ServerMessage,
 } from '@vanguard/protocol';
 import { soundFx } from '../audio/sound-fx.js';
+import { preloadCardImages } from '../utils/cardImage.js';
 
 export interface ChatEntry {
   sender: string;
@@ -33,6 +34,7 @@ interface SavedSession {
 }
 
 const SESSION_KEY = 'vanguard_active_session_v1';
+const CATALOG_CACHE_KEY = 'vanguard_catalog_cache_v1';
 
 function loadSavedSession(): SavedSession | null {
   try {
@@ -165,10 +167,33 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   setPlayerName: (playerName) => set({ playerName }),
 
   loadCatalog: async () => {
+    // Hydrate cached saved cards & decks instantly on reload/over ngrok, then revalidate in background.
+    try {
+      const cachedRaw = window.localStorage.getItem(CATALOG_CACHE_KEY);
+      if (cachedRaw && get().cardsCatalog.length === 0) {
+        const cached = JSON.parse(cachedRaw) as { cards?: CardDefinition[]; decks?: DeckList[] };
+        if (Array.isArray(cached.cards) && Array.isArray(cached.decks)) {
+          set({ cardsCatalog: cached.cards, decksCatalog: cached.decks });
+          setTimeout(() => preloadCardImages(cached.cards!, false), 200);
+        }
+      }
+    } catch {
+      // ignore corrupted/unavailable cache
+    }
     const res = await fetch('/api/catalog');
     if (!res.ok) return;
     const data = (await res.json()) as { cards: CardDefinition[]; decks: DeckList[] };
     set({ cardsCatalog: data.cards, decksCatalog: data.decks });
+    try {
+      window.localStorage.setItem(
+        CATALOG_CACHE_KEY,
+        JSON.stringify({ cards: data.cards, decks: data.decks }),
+      );
+    } catch {
+      // ignore storage quota errors
+    }
+    // Warm browser image cache quietly for all saved cards.
+    setTimeout(() => preloadCardImages(data.cards, false), 600);
   },
 
   createAndJoinRoom: async (opts) => {
@@ -330,6 +355,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       const msg = JSON.parse(String(evt.data)) as ServerMessage;
       if (msg.kind === 'STATE_SYNC') {
         const nextSeq = triggerSoundsForNewEvents(msg.view.events, get().lastProcessedEventSeq);
+        preloadCardImages(Object.values(msg.view.knownDefinitions), true);
         set({
           view: msg.view,
           lastProcessedEventSeq: nextSeq,

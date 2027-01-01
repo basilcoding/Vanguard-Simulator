@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { computeStateHash } from '@vanguard/engine';
-import { agentRunsTable } from '@vanguard/pipeline';
+import { agentRunsTable, cardsTable } from '@vanguard/pipeline';
 import { HeuristicBot } from '@vanguard/testkit';
 import { buildServer } from './index.js';
 
@@ -559,5 +559,103 @@ describe('@vanguard/server authoritative match, replay & admin gates', () => {
     expect(roomManager.requestUndo(room.roomId, 'p0')).toBe(false);
 
     await app.close();
+  });
+
+  it('serves card images with immutable Cache-Control, ETag, and 304 Not Modified responses', async () => {
+    const tmpImages = fs.mkdtempSync(path.join(os.tmpdir(), 'vg-img-cache-'));
+    const imgPath = path.join(tmpImages, 'sample.png');
+    const pngBytes = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      'base64',
+    );
+    fs.writeFileSync(imgPath, pngBytes);
+
+    const { app, db } = await buildServer({
+      dbPath: ':memory:',
+      imagesDir: tmpImages,
+      reportsDir: path.join(os.tmpdir(), 'vg-test-reports-cache'),
+      skipEnvFile: true,
+    });
+    await app.ready();
+
+    const cardId = 'cache-test-card';
+    const def = {
+      id: cardId,
+      name: 'Cache Test Card',
+      additionalNames: [],
+      clans: [],
+      nations: ['Keter Sanctuary'],
+      grade: 1,
+      power: 8000,
+      shield: 5000,
+      critical: 1,
+      triggerIcon: null,
+      triggerPower: 0,
+      mainType: 'unit',
+      subType: 'normal',
+      specialType: null,
+      skillIcon: 'boost',
+      specialIcon: null,
+      fighterIcon: null,
+      verbatimText: '',
+      isToken: false,
+      isSentinel: false,
+      isRegalisPiece: false,
+      isAceUnit: false,
+      isFlag: false,
+      abilities: [],
+      needsPrimitive: [],
+      status: 'manual',
+      rulesVersion: '4.59',
+      sourceHash: 'deadbeef1234',
+      effectHash: 'deadbeef1234',
+      imagePath: imgPath,
+    };
+    db.insert(cardsTable)
+      .values({
+        id: cardId,
+        name: def.name,
+        grade: 1,
+        power: 8000,
+        shield: 5000,
+        critical: 1,
+        clan: null,
+        nation: 'Keter Sanctuary',
+        status: 'manual',
+        confidenceTier: 'green',
+        rulesVersion: '4.59',
+        currentSourceHash: def.sourceHash,
+        currentEffectHash: def.effectHash,
+        definitionJson: JSON.stringify(def),
+        updatedAt: new Date().toISOString(),
+      })
+      .run();
+
+    const resImmutable = await app.inject({
+      method: 'GET',
+      url: `/api/admin/images/${cardId}?v=deadbeef`,
+    });
+    expect(resImmutable.statusCode).toBe(200);
+    expect(resImmutable.headers['cache-control']).toBe('public, max-age=31536000, immutable');
+    const etag = resImmutable.headers['etag'];
+    expect(etag).toBeTruthy();
+    expect(resImmutable.headers['last-modified']).toBeTruthy();
+
+    const res304 = await app.inject({
+      method: 'GET',
+      url: `/api/admin/images/${cardId}?v=deadbeef`,
+      headers: { 'if-none-match': String(etag) },
+    });
+    expect(res304.statusCode).toBe(304);
+
+    const resPlain = await app.inject({
+      method: 'GET',
+      url: `/api/admin/images/${cardId}`,
+    });
+    expect(resPlain.statusCode).toBe(200);
+    expect(resPlain.headers['cache-control']).toBe('public, max-age=604800, stale-while-revalidate=2592000');
+
+    await app.close();
+    fs.rmSync(tmpImages, { recursive: true, force: true });
   });
 });

@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { CardDefinitionSchema } from '@vanguard/schema';
@@ -9,6 +12,7 @@ import {
   createOrSaveCardSimple,
   processExtractionStages,
   scanCardWithSingleAiLoop,
+  scanLocalImageDirectory,
   searchRulesFts,
   seedDatabase,
   unblockCard,
@@ -352,5 +356,55 @@ describe('@vanguard/pipeline orchestrator & gates', () => {
     });
     expect(sekieiCheck.passed).toBe(true);
     expect(sekieiCheck.errors).toEqual([]);
+  });
+
+  it('skips images whose imagePath or filename already exists under a timestamped card ID', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vg-scan-dedupe-'));
+    try {
+      const existingImg = path.join(tmpDir, 'mxxst47b-Gokuoh.png');
+      const newImg = path.join(tmpDir, 'brand-new-card.png');
+      fs.writeFileSync(existingImg, Buffer.from([1, 2, 3]));
+      fs.writeFileSync(newImg, Buffer.from([4, 5, 6]));
+
+      const db = createDatabase(':memory:');
+      seedDatabase(db);
+      const now = new Date().toISOString();
+      const uploadedDef = CardDefinitionSchema.parse({
+        id: 'img-gokuoh-mxxst47k-375',
+        name: '"Usotsuki! Gokuoh-kun" Gokuoh',
+        grade: 1,
+        power: 0,
+        shield: null,
+        imagePath: existingImg,
+        status: 'verified',
+      });
+      db.insert(cardsTable)
+        .values({
+          id: uploadedDef.id,
+          name: uploadedDef.name,
+          grade: 1,
+          power: 0,
+          shield: null,
+          critical: 0,
+          status: 'verified',
+          confidenceTier: 'green',
+          rulesVersion: '4.59',
+          currentSourceHash: '',
+          currentEffectHash: '',
+          definitionJson: JSON.stringify(uploadedDef),
+          updatedAt: now,
+        })
+        .run();
+
+      const firstScan = scanLocalImageDirectory(db, tmpDir);
+      expect(firstScan.length).toBe(1);
+      expect(firstScan[0]!.imagePath).toBe(newImg);
+
+      // Second scan must queue nothing (idempotent)
+      const secondScan = scanLocalImageDirectory(db, tmpDir);
+      expect(secondScan.length).toBe(0);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });

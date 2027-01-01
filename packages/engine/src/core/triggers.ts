@@ -132,8 +132,10 @@ export function resolveStandbyAuto(
     );
     if (chooseEffect && 'target' in chooseEffect && chooseEffect.target.kind === 'choose') {
       const sel = chooseEffect.target;
+      const includeHearts =
+        sel.zone === 'VC' && ab.effects.some((e) => e.do === 'reduceNextCBCost');
       const allSelector = { ...sel, kind: 'all' as const };
-      const pool = resolveCandidateTargets(state, card, allSelector, ctx);
+      const pool = resolveCandidateTargets(state, card, allSelector, ctx, { includeHearts });
       if (pool.length > sel.max || (sel.upTo && pool.length > 0)) {
         const attackedSet = new Set(state.battle.attackedUnitUids);
         state.pendingDecision = {
@@ -151,9 +153,20 @@ export function resolveStandbyAuto(
             const c = state.cards[u];
             const d = c ? state.registry[c.defId] : undefined;
             const atkTag = attackedSet.has(u) ? ' ★ BEING ATTACKED' : '';
+            const roleTag = c?.isHeart
+              ? ' — Heart'
+              : includeHearts && c?.circleId === 'VC'
+                ? ' — Vanguard'
+                : '';
+            const description = includeHearts
+              ? c?.isHeart
+                ? 'Heart Card (VC)'
+                : 'Vanguard (VC)'
+              : undefined;
             return {
               id: u,
-              label: d ? `${d.name} (${c?.circleId ?? c?.zone}${atkTag})` : u,
+              label: d ? `${d.name} (${c?.circleId ?? c?.zone}${roleTag}${atkTag})` : u,
+              description,
               cardUid: u,
               circleId: c?.circleId ?? undefined,
             };

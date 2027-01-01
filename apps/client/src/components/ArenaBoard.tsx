@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { getCardImageUrl } from '../utils/cardImage.js';
 import {
   DndContext,
   DragOverlay,
@@ -286,7 +287,7 @@ export const ArenaBoard: React.FC = () => {
       }
     } else if (activeDrag.kind === 'hand') {
       if (legal.some((a) => a.type === 'RIDE' && a.cardUid === activeDrag.uid)) ids.add('drop:my:VC');
-      if (legal.some((a) => a.type === 'GUARD_CALL' && a.cardUid === activeDrag.uid)) ids.add('drop:GC');
+      if (legal.some((a) => (a.type === 'GUARD_CALL' || a.type === 'BLITZ_ORDER') && a.cardUid === activeDrag.uid)) ids.add('drop:GC');
       if (legal.some((a) => (a.type === 'PLAY_ORDER' || a.type === 'BLITZ_ORDER') && a.cardUid === activeDrag.uid)) ids.add('drop:ORDER');
       for (const a of legal) {
         if (a.type === 'CALL' && a.cardUid === activeDrag.uid) ids.add(`drop:my:${a.circleId}`);
@@ -408,8 +409,11 @@ export const ArenaBoard: React.FC = () => {
         return 'Grade must match current Vanguard or be exactly +1.';
       }
       if (targetId === 'drop:GC') {
-        if (view.battleStep !== 'guard') return 'Can only call Guardians during Guard Step.';
+        if (view.battleStep !== 'guard') return 'Can only call Guardians or play Blitz Orders during Guard Step.';
         if (view.turnPlayer === myPid) return 'Only the defending player can guard.';
+        if (data.def?.mainType === 'order' && data.def.subType === 'blitz') {
+          return 'Cannot play this Blitz Order right now (check VG grade, cost, or 1/turn order limit).';
+        }
         return 'This card has no Shield / Sentinel guard ability.';
       }
       if (targetId === 'drop:ORDER') {
@@ -469,7 +473,12 @@ export const ArenaBoard: React.FC = () => {
         if (act) submitAction(act);
       } else if (overId === 'drop:GC') {
         const act = handCardGuardAction(data.uid);
-        if (act) submitAction(act);
+        if (act) {
+          submitAction(act);
+        } else {
+          const ord = handCardOrderAction(data.uid);
+          if (ord?.type === 'BLITZ_ORDER') submitAction(ord);
+        }
       } else if (overId === 'drop:ORDER') {
         const act = handCardOrderAction(data.uid);
         if (act) submitAction(act);
@@ -1046,6 +1055,60 @@ export const ArenaBoard: React.FC = () => {
     ? readiness.filter((r) => r.cardUid === liveHoveredCard.instance!.uid)
     : [];
 
+  const renderBattleTotalsStrip = () =>
+    battleTotals ? (
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-950/90 border border-rose-500/40 rounded-xl px-3 py-2">
+        <div className="flex items-center gap-2 text-xs">
+          <Sword className="w-5 h-5 text-rose-400" />
+          <div>
+            <div className="text-[10px] uppercase text-rose-300 font-bold">
+              Attack Power
+              {(battleTotals.boostPower ?? 0) > 0 && (
+                <span className="ml-1 text-emerald-300">
+                  ({(battleTotals.attackerBasePower ?? battleTotals.attackPower - (battleTotals.boostPower ?? 0)).toLocaleString()} + {(battleTotals.boostPower ?? 0).toLocaleString()} Boost)
+                </span>
+              )}
+            </div>
+            <div className="text-lg font-black text-white leading-none">
+              {battleTotals.attackPower.toLocaleString()}
+              <span className="text-amber-300 text-xs ml-1.5">★{battleTotals.attackCritical}</span>
+            </div>
+          </div>
+        </div>
+
+        <div className="text-center">
+          <div className="text-[10px] uppercase font-bold text-slate-400">
+            Battle #{view.battle.battleNumberThisTurn} • {view.battleStep.toUpperCase()} STEP
+          </div>
+          {battleTotals.cannotBeHit ? (
+            <div className="px-3 py-0.5 mt-0.5 rounded-full bg-cyan-500 text-slate-950 font-black text-xs">
+              ✨ CANNOT BE HIT (Sentinel / PG)
+            </div>
+          ) : battleTotals.totalDefensePower > battleTotals.attackPower ? (
+            <div className="px-3 py-0.5 mt-0.5 rounded-full bg-emerald-500 text-slate-950 font-black text-xs">
+              🛡️ GUARDED (+{(battleTotals.totalDefensePower - battleTotals.attackPower).toLocaleString()} over)
+            </div>
+          ) : (
+            <div className="px-3 py-0.5 mt-0.5 rounded-full bg-rose-600 text-white font-black text-xs">
+              ⚠️ HITS! Need +{(battleTotals.attackPower - battleTotals.totalDefensePower + 1).toLocaleString()} Shield
+            </div>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2 text-xs text-right">
+          <div>
+            <div className="text-[10px] uppercase text-sky-300 font-bold">
+              Total Defense ({battleTotals.defenderBasePower.toLocaleString()} + {battleTotals.totalGuardShield.toLocaleString()} Shield)
+            </div>
+            <div className="text-lg font-black text-sky-200 leading-none">
+              {battleTotals.totalDefensePower.toLocaleString()}
+            </div>
+          </div>
+          <Shield className="w-5 h-5 text-sky-400" />
+        </div>
+      </div>
+    ) : null;
+
   const activeZoneCards = zoneDrawer
     ? (view.players[zoneDrawer.player].zoneCards[zoneDrawer.zone as keyof typeof me.zoneCards] ?? [])
     : [];
@@ -1374,58 +1437,7 @@ export const ArenaBoard: React.FC = () => {
                     data-zone-anchor="shared:CENTER"
                     className="bg-slate-900/95 border border-slate-700/80 rounded-xl px-4 py-2 space-y-2 shadow-inner"
                   >
-                    {battleTotals ? (
-                      <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-950/90 border border-rose-500/40 rounded-xl px-3 py-2">
-                        <div className="flex items-center gap-2 text-xs">
-                          <Sword className="w-5 h-5 text-rose-400" />
-                          <div>
-                            <div className="text-[10px] uppercase text-rose-300 font-bold">
-                              Attack Power
-                              {(battleTotals.boostPower ?? 0) > 0 && (
-                                <span className="ml-1 text-emerald-300">
-                                  ({(battleTotals.attackerBasePower ?? battleTotals.attackPower - (battleTotals.boostPower ?? 0)).toLocaleString()} + {(battleTotals.boostPower ?? 0).toLocaleString()} Boost)
-                                </span>
-                              )}
-                            </div>
-                            <div className="text-lg font-black text-white leading-none">
-                              {battleTotals.attackPower.toLocaleString()}
-                              <span className="text-amber-300 text-xs ml-1.5">★{battleTotals.attackCritical}</span>
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="text-center">
-                          <div className="text-[10px] uppercase font-bold text-slate-400">
-                            Battle #{view.battle.battleNumberThisTurn} • {view.battleStep.toUpperCase()} STEP
-                          </div>
-                          {battleTotals.cannotBeHit ? (
-                            <div className="px-3 py-0.5 mt-0.5 rounded-full bg-cyan-500 text-slate-950 font-black text-xs">
-                              ✨ CANNOT BE HIT (Sentinel / PG)
-                            </div>
-                          ) : battleTotals.totalDefensePower > battleTotals.attackPower ? (
-                            <div className="px-3 py-0.5 mt-0.5 rounded-full bg-emerald-500 text-slate-950 font-black text-xs">
-                              🛡️ GUARDED (+{(battleTotals.totalDefensePower - battleTotals.attackPower).toLocaleString()} over)
-                            </div>
-                          ) : (
-                            <div className="px-3 py-0.5 mt-0.5 rounded-full bg-rose-600 text-white font-black text-xs">
-                              ⚠️ HITS! Need +{(battleTotals.attackPower - battleTotals.totalDefensePower + 1).toLocaleString()} Shield
-                            </div>
-                          )}
-                        </div>
-
-                        <div className="flex items-center gap-2 text-xs text-right">
-                          <div>
-                            <div className="text-[10px] uppercase text-sky-300 font-bold">
-                              Total Defense ({battleTotals.defenderBasePower.toLocaleString()} + {battleTotals.totalGuardShield.toLocaleString()} Shield)
-                            </div>
-                            <div className="text-lg font-black text-sky-200 leading-none">
-                              {battleTotals.totalDefensePower.toLocaleString()}
-                            </div>
-                          </div>
-                          <Shield className="w-5 h-5 text-sky-400" />
-                        </div>
-                      </div>
-                    ) : null}
+                    {renderBattleTotalsStrip()}
 
                     {/* Droppable Guardian Circle & Order Drop Zone */}
                     {(view.battleStep === 'guard' || gcCards.length > 0 || activeDrag) && (
@@ -1654,21 +1666,26 @@ export const ArenaBoard: React.FC = () => {
                           .filter(
                             (a): a is Extract<GameAction, { type: 'PLAY_ORDER' | 'BLITZ_ORDER' }> => {
                               if (a.type !== 'PLAY_ORDER' && a.type !== 'BLITZ_ORDER') return false;
-                              const card = findMyCardByUid(a.cardUid);
-                              return Boolean(card && (card.zone === 'soul' || card.zone === 'drop'));
+                              return Boolean(findMyCardByUid(a.cardUid));
                             },
                           )
                           .map((a, idx) => {
                             const card = findMyCardByUid(a.cardUid);
                             const name = card?.defId ? defs[card.defId]?.name : a.cardUid;
-                            const zTag = card?.zone === 'soul' ? 'Soul' : 'Drop';
+                            const zTag =
+                              card?.zone === 'soul'
+                                ? 'Soul'
+                                : card?.zone === 'drop'
+                                  ? 'Drop'
+                                  : 'Hand';
                             return (
                               <button
                                 key={`ord-${idx}`}
                                 type="button"
                                 onClick={() => submitAction(a)}
-                                className="px-3 py-1 rounded-lg bg-fuchsia-600 hover:bg-fuchsia-500 text-white text-xs font-bold shadow"
+                                className="px-3 py-1 rounded-lg bg-fuchsia-600 hover:bg-fuchsia-500 text-white text-xs font-bold shadow inline-flex items-center gap-1"
                               >
+                                {a.type === 'BLITZ_ORDER' ? <Shield className="w-3.5 h-3.5" /> : null}
                                 {a.type === 'BLITZ_ORDER' ? 'Blitz' : 'Order'} ({zTag}): {name}
                               </button>
                             );
@@ -1760,8 +1777,9 @@ export const ArenaBoard: React.FC = () => {
                         const td = topDrop.defId ? defs[topDrop.defId] : undefined;
                         return td?.imagePath ? (
                           <img
-                            src={`/api/admin/images/${td.id}`}
+                            src={getCardImageUrl(td)}
                             alt={td.name}
+                            decoding="async"
                             className="absolute inset-0 w-full h-full object-cover opacity-25"
                           />
                         ) : null;
@@ -2149,6 +2167,7 @@ export const ArenaBoard: React.FC = () => {
                 animate={{ opacity: 1, scale: 1 }}
                 className="max-w-4xl w-full bg-slate-900 border border-cyan-500/50 rounded-2xl p-5 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto"
               >
+                {renderBattleTotalsStrip()}
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <div className="text-xs font-mono text-cyan-300 uppercase">

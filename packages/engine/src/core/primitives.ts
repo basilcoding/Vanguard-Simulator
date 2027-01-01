@@ -36,16 +36,9 @@ export interface ExecutionContext {
 }
 
 function getCBCostDiscountMods(state: GameState, sourceCard: CardInstance) {
-  return state.modifiers.filter((m) => {
-    if (m.kind !== 'cbCostDiscount') return false;
-    if (m.sourceCardUid === sourceCard.uid) return true;
-    if (sourceCard.isHeart && sourceCard.heartOfUid && m.sourceCardUid === sourceCard.heartOfUid) {
-      return true;
-    }
-    const mc = state.cards[m.sourceCardUid];
-    if (mc && mc.isHeart && mc.heartOfUid === sourceCard.uid) return true;
-    return false;
-  });
+  return state.modifiers.filter(
+    (m) => m.kind === 'cbCostDiscount' && m.sourceCardUid === sourceCard.uid,
+  );
 }
 
 export function getEffectiveCBCost(
@@ -1011,6 +1004,7 @@ export function resolveCandidateTargets(
   sourceCard: CardInstance,
   selector: TargetSelector,
   ctx: ExecutionContext,
+  opts?: { includeHearts?: boolean },
 ): string[] {
   const selfPid = sourceCard.controller;
   const oppPid: PlayerId = selfPid === 'p0' ? 'p1' : 'p0';
@@ -1059,7 +1053,7 @@ export function resolveCandidateTargets(
         if (selector.zone === 'field' && circle.type === 'Guardian') continue;
         for (const u of circle.unitUids) {
           const c = state.cards[u];
-          if (!c || c.isHeart || c.isOriginalDress) continue;
+          if (!c || (!opts?.includeHearts && c.isHeart) || c.isOriginalDress) continue;
           // @rule 7.50.2 & 14.15: Opponent cannot choose cards with Resist / cannotBeChosenByOpponent
           if (
             selector.kind === 'choose' &&
@@ -2804,7 +2798,8 @@ export function executeEffectPrimitive(
       break;
     }
     case 'reduceNextCBCost': {
-      const targets = resolveCandidateTargets(state, sourceCard, eff.target, ctx);
+      const includeHearts = eff.target.kind !== 'ref' && eff.target.zone === 'VC';
+      const targets = resolveCandidateTargets(state, sourceCard, eff.target, ctx, { includeHearts });
       for (const tUid of targets) {
         state.modifiers.push({
           id: nextUid(state, 'mod'),

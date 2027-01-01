@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
@@ -48,6 +49,10 @@ export function registerRoutes(
   },
 ): void {
   const { db, roomManager, repoRoot, imagesDir, processedImagesDir } = opts;
+  const imageCache = new Map<
+    string,
+    { buf: Buffer; mime: string; etag: string; lastModified: string; mtimeMs: number; size: number }
+  >();
 
   app.get('/api/health', async () => ({
     ok: true,
@@ -62,14 +67,21 @@ export function registerRoutes(
     fightersRules: FIGHTERS_RULES_DATA,
   }));
 
-  app.get('/api/catalog', async () => {
+  app.get('/api/catalog', async (req, reply) => {
     const cards = db
       .select()
       .from(cardsTable)
       .all()
       .map((r) => JSON.parse(r.definitionJson) as CardDefinition);
     const decks = roomManager.loadDecksFromDb();
-    return { cards, decks, formats: FORMAT_PROFILES };
+    const payload = JSON.stringify({ cards, decks, formats: FORMAT_PROFILES });
+    const etag = `"${crypto.createHash('sha1').update(payload).digest('hex').slice(0, 16)}"`;
+    reply.header('Cache-Control', 'no-cache');
+    reply.header('ETag', etag);
+    if (req.headers['if-none-match'] === etag) {
+      return reply.code(304).send();
+    }
+    return reply.type('application/json').send(payload);
   });
 
   app.post('/api/decks/validate', async (req) => {
@@ -361,16 +373,41 @@ export function registerRoutes(
 
   app.get('/api/admin/images/:cardId', async (req, reply) => {
     const { cardId } = req.params as { cardId: string };
+    const { v } = (req.query as { v?: string } | undefined) ?? {};
     const card = db.select().from(cardsTable).where(eq(cardsTable.id, cardId)).get();
     if (!card) return reply.code(404).send({ error: 'Card not found' });
     const def = JSON.parse(card.definitionJson) as CardDefinition;
     if (!def.imagePath || !fs.existsSync(def.imagePath)) {
       return reply.code(404).send({ error: 'No local image stored for this card' });
     }
-    const buf = fs.readFileSync(def.imagePath);
-    const ext = path.extname(def.imagePath).toLowerCase();
-    const mime = ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg' : ext === '.webp' ? 'image/webp' : 'image/png';
-    return reply.type(mime).send(buf);
+    const stat = fs.statSync(def.imagePath);
+    let entry = imageCache.get(def.imagePath);
+    if (!entry || entry.mtimeMs !== stat.mtimeMs || entry.size !== stat.size) {
+      const ext = path.extname(def.imagePath).toLowerCase();
+      const mime = ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg' : ext === '.webp' ? 'image/webp' : 'image/png';
+      entry = {
+        buf: fs.readFileSync(def.imagePath),
+        mime,
+        etag: `"${stat.size}-${Math.floor(stat.mtimeMs)}"`,
+        lastModified: stat.mtime.toUTCString(),
+        mtimeMs: stat.mtimeMs,
+        size: stat.size,
+      };
+      imageCache.set(def.imagePath, entry);
+    }
+    const cacheControl = v
+      ? 'public, max-age=31536000, immutable'
+      : 'public, max-age=604800, stale-while-revalidate=2592000';
+    reply.header('Cache-Control', cacheControl);
+    reply.header('ETag', entry.etag);
+    reply.header('Last-Modified', entry.lastModified);
+    if (
+      req.headers['if-none-match'] === entry.etag ||
+      req.headers['if-modified-since'] === entry.lastModified
+    ) {
+      return reply.code(304).send();
+    }
+    return reply.type(entry.mime).send(entry.buf);
   });
 
   app.post('/api/admin/scan-images', async () => {
@@ -602,6 +639,8 @@ export function registerRoutes(
     const { cardId } = req.params as { cardId: string };
     const existing = db.select().from(cardsTable).where(eq(cardsTable.id, cardId)).get();
     if (!existing) return reply.code(404).send({ error: 'Card not found' });
+    const existingDef = JSON.parse(existing.definitionJson) as CardDefinition;
+    if (existingDef.imagePath) imageCache.delete(existingDef.imagePath);
 
     const allDecks = roomManager.loadDecksFromDb();
     const referencedDecks = allDecks
